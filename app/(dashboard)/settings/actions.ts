@@ -3,7 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { testVendotekConnection, syncVendotek } from "@/lib/vendotek/service";
 import { createController, rotateControllerSecret, checkOfflineControllers } from "@/lib/iot/service";
-import { createLiquid, createContainer, updateLiquid, updateContainer } from "@/lib/liquids/service";
+import {
+  createLiquid,
+  createContainer,
+  updateLiquid,
+  updateContainer,
+  deleteContainer,
+} from "@/lib/liquids/service";
 import { receiveStock, refillContainer, litersToMl } from "@/lib/warehouse/service";
 import { setSetting } from "@/lib/settings/service";
 import { rublesToKopecks } from "@/lib/money";
@@ -12,6 +18,7 @@ import {
   createControllerSchema,
   createLiquidSchema,
   createContainerSchema,
+  updateContainerSchema,
   receiveStockSchema,
   refillContainerSchema,
 } from "@/lib/validation/settings";
@@ -142,6 +149,41 @@ export async function toggleContainerActiveAction(id: string, active: boolean) {
   await updateContainer(id, { active });
   revalidatePath("/settings");
   revalidatePath("/liquids");
+}
+
+function revalidateContainer(machineId: string) {
+  revalidatePath("/settings");
+  revalidatePath("/liquids");
+  revalidatePath(`/automats/${machineId}`);
+}
+
+export async function updateContainerAction(
+  containerId: string,
+  machineId: string,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = updateContainerSchema.safeParse({
+    name: formData.get("name"),
+    liquidId: formData.get("liquidId") || undefined,
+    position: formData.get("position") || undefined,
+    active: formData.get("active") === "on",
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+
+  await updateContainer(containerId, {
+    name: parsed.data.name,
+    liquidId: parsed.data.liquidId || null,
+    position: parsed.data.position,
+    active: parsed.data.active,
+  });
+  revalidateContainer(machineId);
+  return { success: "Ёмкость обновлена" };
+}
+
+/** Удаляет ёмкость. Подтверждение запрашивается на клиенте перед вызовом. */
+export async function deleteContainerAction(containerId: string, machineId: string) {
+  await deleteContainer(containerId);
+  revalidateContainer(machineId);
 }
 
 function revalidateWarehouse() {

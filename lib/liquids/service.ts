@@ -85,6 +85,14 @@ export async function updateContainer(id: string, input: UpdateContainerInput) {
   return prisma.container.update({ where: { id }, data: input });
 }
 
+/**
+ * Удаляет ёмкость. Датчик (если был привязан) не удаляется — просто
+ * отвязывается (onDelete: SetNull), история движений склада сохраняется.
+ */
+export async function deleteContainer(id: string) {
+  return prisma.container.delete({ where: { id } });
+}
+
 const SENSOR_TO_CONTAINER_STATUS: Record<SensorState, ContainerStatus> = {
   NORMAL: "NORMAL",
   LOW_LEVEL: "LOW_LEVEL",

@@ -26,6 +26,13 @@ export const createContainerSchema = z.object({
   position: z.coerce.number().int().min(1).max(999).optional(),
 });
 
+export const updateContainerSchema = z.object({
+  name: z.string().trim().min(1, "Введите название"),
+  liquidId: z.string().trim().optional().or(z.literal("")),
+  position: z.coerce.number().int().min(1).max(999).optional(),
+  active: z.coerce.boolean(),
+});
+
 export const receiveStockSchema = z.object({
   liquidId: z.string().trim().min(1, "Выберите химию"),
   quantityLiters: z.coerce.number().positive("Количество должно быть больше нуля").max(100_000),

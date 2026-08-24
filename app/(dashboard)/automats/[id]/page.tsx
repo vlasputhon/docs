@@ -9,13 +9,12 @@ import { PeriodSelector } from "@/components/dashboard/period-selector";
 import { MetricCard } from "@/components/dashboard/metric-card";
 import { PaymentBreakdown } from "@/components/dashboard/payment-breakdown";
 import { StatusBadge } from "@/components/dashboard/status-badge";
-import { liquidStatusDot, liquidStatusLabel } from "@/components/liquids/liquid-status";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { MachineCommentForm } from "@/components/machines/machine-comment-form";
 import { DeleteMachineButton } from "@/components/machines/delete-machine-button";
-import { RefillContainerForm } from "@/components/machines/refill-container-form";
 import { AddContainerForm } from "@/components/machines/add-container-form";
+import { ContainerRow } from "@/components/machines/container-row";
 import { MapPin, Cpu, Wallet, ShoppingCart, Receipt, Archive } from "lucide-react";
 import type { PeriodKey } from "@/lib/time";
 import { archiveMachineAction } from "../actions";
@@ -102,28 +101,22 @@ export default async function MachineDetailPage({
             ) : (
               <ul className="flex flex-col divide-y divide-border">
                 {sortedContainers.map((c) => (
-                  <li key={c.id} className="flex flex-col gap-1.5 py-2.5 text-sm">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 truncate font-medium">
-                        <span className="text-xs text-muted-foreground">№{c.position ?? "—"}</span>
-                        <span aria-hidden="true">{liquidStatusDot(c.status)}</span>
-                        {c.liquid?.name ?? c.name}
-                      </span>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {liquidStatusLabel(c.status)}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                      <span>
-                        {c.liquid?.manufacturer ? `Производитель: ${c.liquid.manufacturer}` : "Производитель не указан"}
-                        {" · "}
-                        {c.lastRefilledAt
-                          ? `Заправлено: ${formatDateTimeRu(c.lastRefilledAt)}`
-                          : "Ещё не заправлялась"}
-                      </span>
-                    </div>
-                    <RefillContainerForm containerId={c.id} />
-                  </li>
+                  <ContainerRow
+                    key={c.id}
+                    container={{
+                      id: c.id,
+                      machineId: machine.id,
+                      name: c.name,
+                      position: c.position,
+                      status: c.status,
+                      active: c.active,
+                      lastRefilledAt: c.lastRefilledAt,
+                      liquidId: c.liquidId,
+                      liquidName: c.liquid?.name ?? null,
+                      manufacturer: c.liquid?.manufacturer ?? null,
+                    }}
+                    liquids={liquids.map((l) => ({ id: l.id, name: l.name }))}
+                  />
                 ))}
               </ul>
             )}
