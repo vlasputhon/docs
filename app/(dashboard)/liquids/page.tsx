@@ -1,5 +1,6 @@
 import { listContainers } from "@/lib/liquids/service";
 import { listMachines } from "@/lib/machines/service";
+import { formatDateTimeRu } from "@/lib/time";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { MachineFilter } from "@/components/dashboard/machine-filter";
 import { EmptyState } from "@/components/dashboard/states";
@@ -14,10 +15,7 @@ export default async function LiquidsPage({
   const { machineId: rawMachineId } = await searchParams;
   const machineId = rawMachineId && rawMachineId !== "all" ? rawMachineId : undefined;
 
-  const [containers, machines] = await Promise.all([
-    listContainers(machineId),
-    listMachines("all"),
-  ]);
+  const [containers, machines] = await Promise.all([listContainers(machineId), listMachines("all")]);
 
   const grouped = new Map<string, { machineName: string; items: typeof containers }>();
   for (const c of containers) {
@@ -29,42 +27,43 @@ export default async function LiquidsPage({
   return (
     <div>
       <PageHeader
-        title="Жидкости"
+        title="Химия"
         actions={
-          <MachineFilter
-            value={rawMachineId ?? "all"}
-            machines={machines.map((m) => ({ id: m.id, name: m.name }))}
-          />
+          <MachineFilter value={rawMachineId ?? "all"} machines={machines.map((m) => ({ id: m.id, name: m.name }))} />
         }
       />
 
       {grouped.size === 0 ? (
-        <EmptyState
-          title="Ёмкости не найдены"
-          description="Добавьте ёмкости в настройках автомата."
-        />
+        <EmptyState title="Ёмкости не найдены" description="Добавьте ёмкости на странице аппарата." />
       ) : (
         <div className="flex flex-col gap-4">
           {Array.from(grouped.entries()).map(([machineId, group]) => (
             <Card key={machineId}>
               <CardHeader>
-                <CardTitle className="text-foreground text-sm font-semibold">
-                  {group.machineName}
-                </CardTitle>
+                <CardTitle className="text-sm font-semibold text-foreground">{group.machineName}</CardTitle>
               </CardHeader>
               <CardContent>
-                <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                <ul className="flex flex-col divide-y divide-border">
                   {group.items.map((c) => (
                     <li
                       key={c.id}
-                      className="flex items-center justify-between gap-2 rounded-lg px-2 py-2.5 text-sm"
+                      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 py-2.5 text-sm"
                     >
                       <span className="flex items-center gap-2.5 truncate">
+                        <span className="text-xs text-muted-foreground">№{c.position ?? "—"}</span>
                         <span aria-hidden="true">{liquidStatusDot(c.status)}</span>
                         {c.liquid?.name ?? c.name}
+                        {c.liquid?.manufacturer && (
+                          <span className="text-xs text-muted-foreground">({c.liquid.manufacturer})</span>
+                        )}
                       </span>
-                      <span className="text-muted-foreground shrink-0 text-xs">
-                        {liquidStatusLabel(c.status)}
+                      <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+                        <span>{liquidStatusLabel(c.status)}</span>
+                        <span>
+                          {c.lastRefilledAt
+                            ? `Заправлено: ${formatDateTimeRu(c.lastRefilledAt)}`
+                            : "Не заправлялась"}
+                        </span>
                       </span>
                     </li>
                   ))}

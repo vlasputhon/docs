@@ -14,7 +14,7 @@ export function MachineStatusList({ machines }: { machines: MachineStatusItem[] 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Состояние автоматов</CardTitle>
+        <CardTitle>Состояние аппаратов</CardTitle>
       </CardHeader>
       <CardContent>
         {machines.length === 0 ? (

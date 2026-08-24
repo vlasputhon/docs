@@ -36,6 +36,7 @@ export interface CreateMachineInput {
   name: string;
   location: string;
   serialNumber?: string;
+  comment?: string;
 }
 
 export async function createMachine(input: CreateMachineInput) {
@@ -44,6 +45,7 @@ export async function createMachine(input: CreateMachineInput) {
       name: input.name,
       location: input.location,
       serialNumber: input.serialNumber || undefined,
+      comment: input.comment || undefined,
       status: "UNKNOWN",
       lifecycle: "ACTIVE",
     },
@@ -54,6 +56,7 @@ export interface UpdateMachineInput {
   name?: string;
   location?: string;
   serialNumber?: string | null;
+  comment?: string | null;
 }
 
 export async function updateMachine(id: string, input: UpdateMachineInput) {
@@ -76,6 +79,17 @@ export async function restoreMachine(id: string) {
     where: { id },
     data: { lifecycle: "ACTIVE", archivedAt: null },
   });
+}
+
+/**
+ * Безвозвратно удаляет автомат вместе со всей историей транзакций,
+ * событий и уведомлений (каскадное удаление на уровне БД). В отличие от
+ * архивирования (§71, §77), история НЕ сохраняется — используется только
+ * когда автомат добавлен по ошибке или владелец осознанно хочет стереть
+ * данные о нём.
+ */
+export async function deleteMachine(id: string) {
+  return prisma.machine.delete({ where: { id } });
 }
 
 /**

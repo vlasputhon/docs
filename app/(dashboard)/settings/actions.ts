@@ -2,23 +2,18 @@
 
 import { revalidatePath } from "next/cache";
 import { testVendotekConnection, syncVendotek } from "@/lib/vendotek/service";
-import {
-  createController,
-  rotateControllerSecret,
-  checkOfflineControllers,
-} from "@/lib/iot/service";
-import {
-  createLiquid,
-  createContainer,
-  updateLiquid,
-  updateContainer,
-} from "@/lib/liquids/service";
+import { createController, rotateControllerSecret, checkOfflineControllers } from "@/lib/iot/service";
+import { createLiquid, createContainer, updateLiquid, updateContainer } from "@/lib/liquids/service";
+import { receiveStock, refillContainer, litersToMl } from "@/lib/warehouse/service";
 import { setSetting } from "@/lib/settings/service";
+import { rublesToKopecks } from "@/lib/money";
 import {
   systemSettingsSchema,
   createControllerSchema,
   createLiquidSchema,
   createContainerSchema,
+  receiveStockSchema,
+  refillContainerSchema,
 } from "@/lib/validation/settings";
 
 export interface ActionState {
@@ -58,10 +53,7 @@ export async function updateSystemSettingsAction(
   if (!parsed.success) return { error: parsed.error.issues[0]?.message };
 
   await setSetting("sensorDebounceMs", String(parsed.data.sensorDebounceMs));
-  await setSetting(
-    "controllerOfflineThresholdMs",
-    String(parsed.data.controllerOfflineThresholdMs),
-  );
+  await setSetting("controllerOfflineThresholdMs", String(parsed.data.controllerOfflineThresholdMs));
   revalidatePath("/settings");
   return { success: "Настройки сохранены" };
 }
@@ -99,20 +91,25 @@ export async function checkOfflineControllersAction(): Promise<ActionState> {
   return { success: `Проверено. Переведено в offline: ${result.offlined}` };
 }
 
-export async function createLiquidAction(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
+export async function createLiquidAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const parsed = createLiquidSchema.safeParse({
     name: formData.get("name"),
     description: formData.get("description") || undefined,
+    manufacturer: formData.get("manufacturer") || undefined,
+    priceRubles: formData.get("priceRubles") || undefined,
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message };
 
-  await createLiquid(parsed.data);
+  await createLiquid({
+    name: parsed.data.name,
+    description: parsed.data.description,
+    manufacturer: parsed.data.manufacturer,
+    pricePerLiterKopecks:
+      parsed.data.priceRubles != null ? rublesToKopecks(parsed.data.priceRubles) : undefined,
+  });
   revalidatePath("/settings");
   revalidatePath("/liquids");
-  return { success: "Жидкость добавлена" };
+  return { success: "Химия добавлена в каталог" };
 }
 
 export async function toggleLiquidActiveAction(id: string, active: boolean) {
@@ -130,12 +127,14 @@ export async function createContainerAction(
     name: formData.get("name"),
     liquidId: formData.get("liquidId") || undefined,
     threshold: formData.get("threshold") || 20,
+    position: formData.get("position") || undefined,
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message };
 
   await createContainer(parsed.data);
   revalidatePath("/settings");
   revalidatePath("/liquids");
+  revalidatePath(`/automats/${parsed.data.machineId}`);
   return { success: "Ёмкость добавлена" };
 }
 
@@ -143,4 +142,61 @@ export async function toggleContainerActiveAction(id: string, active: boolean) {
   await updateContainer(id, { active });
   revalidatePath("/settings");
   revalidatePath("/liquids");
+}
+
+function revalidateWarehouse() {
+  revalidatePath("/settings");
+  revalidatePath("/liquids");
+  revalidatePath("/automats");
+}
+
+export async function receiveStockAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = receiveStockSchema.safeParse({
+    liquidId: formData.get("liquidId"),
+    quantityLiters: formData.get("quantityLiters"),
+    priceRubles: formData.get("priceRubles") || undefined,
+    note: formData.get("note") || undefined,
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+
+  try {
+    await receiveStock({
+      liquidId: parsed.data.liquidId,
+      quantityMl: litersToMl(parsed.data.quantityLiters),
+      pricePerLiterKopecks:
+        parsed.data.priceRubles != null ? rublesToKopecks(parsed.data.priceRubles) : undefined,
+      note: parsed.data.note,
+    });
+    revalidateWarehouse();
+    return { success: `Приход оформлен: +${parsed.data.quantityLiters} л` };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Не удалось оформить приход" };
+  }
+}
+
+export async function refillContainerAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = refillContainerSchema.safeParse({
+    containerId: formData.get("containerId"),
+    quantityLiters: formData.get("quantityLiters"),
+    note: formData.get("note") || undefined,
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+
+  try {
+    await refillContainer({
+      containerId: parsed.data.containerId,
+      quantityMl: litersToMl(parsed.data.quantityLiters),
+      note: parsed.data.note,
+    });
+    revalidateWarehouse();
+    return { success: `Заправлено ${parsed.data.quantityLiters} л` };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Не удалось выполнить заправку" };
+  }
 }

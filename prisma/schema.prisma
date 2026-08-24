@@ -40,6 +40,8 @@ model Machine {
   name        String
   location    String
   serialNumber String?        @unique
+  // Свободный комментарий владельца: кол-во ароматов, наличие терминала и т.д.
+  comment     String?
   status      MachineStatus   @default(UNKNOWN)
   lifecycle   MachineLifecycle @default(ACTIVE)
 
@@ -149,15 +151,19 @@ enum TransactionStatus {
 }
 
 // ---------------------------------------------------------------------------
-// Жидкость (аромат)
+// Химия (аромат + производитель) — карточка продукта склада
 // ---------------------------------------------------------------------------
 model Liquid {
   id          String   @id @default(cuid())
   name        String
   description String?
+  manufacturer String?
+  // Закупочная цена за литр, в копейках (не float, см. lib/money.ts)
+  pricePerLiterKopecks Int?
   active      Boolean  @default(true)
 
   containers Container[]
+  stock      LiquidStock?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -166,7 +172,7 @@ model Liquid {
 }
 
 // ---------------------------------------------------------------------------
-// Ёмкость с жидкостью в автомате
+// Ёмкость (слот) с жидкостью в автомате
 // ---------------------------------------------------------------------------
 model Container {
   id        String   @id @default(cuid())
@@ -174,6 +180,8 @@ model Container {
   machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
 
   name    String
+  // Порядковый номер слота в конкретном автомате (1..N), задаётся вручную.
+  position Int?
   liquidId String?
   liquid   Liquid?  @relation(fields: [liquidId], references: [id], onDelete: SetNull)
 
@@ -183,6 +191,9 @@ model Container {
   threshold Int             @default(20)
   status    ContainerStatus @default(UNKNOWN)
   active    Boolean         @default(true)
+  lastRefilledAt DateTime?
+
+  movements StockMovement[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -195,6 +206,57 @@ enum ContainerStatus {
   NORMAL
   LOW_LEVEL
   UNKNOWN
+}
+
+// ---------------------------------------------------------------------------
+// Склад химии: текущий остаток по каждому продукту (аромат+производитель)
+// ---------------------------------------------------------------------------
+model LiquidStock {
+  id        String @id @default(cuid())
+  liquidId  String @unique
+  liquid    Liquid @relation(fields: [liquidId], references: [id], onDelete: Cascade)
+
+  // Остаток и порог "мало осталось" в миллилитрах (целое число, не float).
+  quantityMl           Int @default(0)
+  lowStockThresholdMl  Int @default(5000)
+
+  movements StockMovement[]
+
+  updatedAt DateTime @updatedAt
+
+  @@map("liquid_stocks")
+}
+
+// ---------------------------------------------------------------------------
+// Движение склада: приход закупленной химии / расход на заправку ёмкости
+// ---------------------------------------------------------------------------
+model StockMovement {
+  id            String      @id @default(cuid())
+  liquidStockId String
+  liquidStock   LiquidStock @relation(fields: [liquidStockId], references: [id], onDelete: Cascade)
+
+  type       StockMovementType
+  quantityMl Int
+
+  // Только для RECEIVED — закупочная цена за литр на момент прихода (копейки).
+  pricePerLiterKopecks Int?
+
+  // Только для REFILL — в какую ёмкость какого автомата ушла химия.
+  containerId String?
+  container   Container? @relation(fields: [containerId], references: [id], onDelete: SetNull)
+  machineId   String?
+
+  note String?
+
+  createdAt DateTime @default(now())
+
+  @@index([liquidStockId, createdAt])
+  @@map("stock_movements")
+}
+
+enum StockMovementType {
+  RECEIVED
+  REFILL
 }
 
 // ---------------------------------------------------------------------------

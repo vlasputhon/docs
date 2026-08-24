@@ -1,10 +1,11 @@
 /**
  * Seed-скрипт demo-данных «Сухой туман».
- * Создаёт 5 автоматов, 20+ ёмкостей, 300+ транзакций Vendotek (mock),
- * контроллеры и датчики, и проводит их через реальные сервисы приложения
- * (IoTService, VendotekService, MachineService), а не просто вставляет
- * готовые статусы — так демонстрационные данные проходят тот же путь,
- * что и в реальной работе системы (MASTER PROMPT §91-92).
+ * Создаёт 5 аппаратов, 22 ёмкости, 300+ транзакций Vendotek (mock),
+ * контроллеры и датчики, склад химии с приходом и первичной заправкой —
+ * и проводит их через реальные сервисы приложения (IoTService,
+ * VendotekService, MachineService, WarehouseService), а не просто
+ * вставляет готовые статусы — так демонстрационные данные проходят тот же
+ * путь, что и в реальной работе системы (MASTER PROMPT §91-92).
  */
 import { prisma } from "../lib/db/prisma";
 import { hashPassword } from "../lib/auth/password";
@@ -17,22 +18,73 @@ import {
 import { syncVendotek } from "../lib/vendotek/service";
 import { recomputeMachineStatus } from "../lib/machines/service";
 import { setSetting } from "../lib/settings/service";
+import { receiveStock, refillContainer, litersToMl } from "../lib/warehouse/service";
 import { MOCK_TERMINAL_IDS } from "../lib/vendotek/mock-data";
 
 const MACHINES = [
-  { name: "Автомат №1", location: "ул. Вокзальная, 12", serialNumber: "DF-0001" },
-  { name: "Автомат №2", location: "пр. Ленина, 45", serialNumber: "DF-0002" },
-  { name: "Автомат №3", location: "ул. Гагарина, 8", serialNumber: "DF-0003" },
-  { name: "Автомат №4", location: "ТЦ «Галерея», 1 этаж", serialNumber: "DF-0004" },
-  { name: "Автомат №5", location: "ул. Советская, 21", serialNumber: "DF-0005" },
+  {
+    name: "Аппарат Сухого тумана №1",
+    location: "ул. Вокзальная, 12",
+    serialNumber: "DF-0001",
+    comment: "5 ароматов, терминал Vendotek подключён, установлен на входе в ТЦ.",
+  },
+  {
+    name: "Аппарат Сухого тумана №2",
+    location: "пр. Ленина, 45",
+    serialNumber: "DF-0002",
+    comment: "4 аромата, терминал Vendotek подключён.",
+  },
+  {
+    name: "Аппарат Сухого тумана №3",
+    location: "ул. Гагарина, 8",
+    serialNumber: "DF-0003",
+    comment: "5 ароматов, была история низкого уровня по «Ваниль».",
+  },
+  {
+    name: "Аппарат Сухого тумана №4",
+    location: "ТЦ «Галерея», 1 этаж",
+    serialNumber: "DF-0004",
+    comment: "4 аромата, контроллер периодически теряет связь — проверить Wi-Fi в ТЦ.",
+  },
+  {
+    name: "Аппарат Сухого тумана №5",
+    location: "ул. Советская, 21",
+    serialNumber: "DF-0005",
+    comment: "5 ароматов, терминал Vendotek требует диагностики (ошибка связи).",
+  },
 ];
 
 const LIQUIDS = [
-  { name: "Классика", description: "Базовый нейтральный аромат" },
-  { name: "Цитрус", description: "Свежий цитрусовый аромат" },
-  { name: "Premium", description: "Премиальная композиция" },
-  { name: "Ваниль", description: "Тёплый ванильный аромат" },
-  { name: "Лаванда", description: "Успокаивающий аромат лаванды" },
+  {
+    name: "Классика",
+    description: "Базовый нейтральный аромат",
+    manufacturer: "АромаХим",
+    pricePerLiterKopecks: 90000,
+  },
+  {
+    name: "Цитрус",
+    description: "Свежий цитрусовый аромат",
+    manufacturer: "АромаХим",
+    pricePerLiterKopecks: 95000,
+  },
+  {
+    name: "Premium",
+    description: "Премиальная композиция",
+    manufacturer: "ScentPro",
+    pricePerLiterKopecks: 145000,
+  },
+  {
+    name: "Ваниль",
+    description: "Тёплый ванильный аромат",
+    manufacturer: "ScentPro",
+    pricePerLiterKopecks: 110000,
+  },
+  {
+    name: "Лаванда",
+    description: "Успокаивающий аромат лаванды",
+    manufacturer: "AromaTech",
+    pricePerLiterKopecks: 120000,
+  },
 ];
 
 async function main() {
@@ -66,10 +118,10 @@ async function main() {
   await setSetting("sensorDebounceMs", "5000");
   await setSetting("controllerOfflineThresholdMs", "600000");
 
-  console.log("→ Жидкости...");
+  console.log("→ Химия (каталог ароматов)...");
   const liquids = await Promise.all(LIQUIDS.map((l) => prisma.liquid.create({ data: l })));
 
-  console.log("→ Автоматы и терминалы Vendotek...");
+  console.log("→ Аппараты и терминалы Vendotek...");
   const machines = [];
   for (let i = 0; i < MACHINES.length; i++) {
     const machine = await prisma.machine.create({ data: MACHINES[i] });
@@ -102,13 +154,14 @@ async function main() {
   const containerBySlot: { machineIndex: number; containerId: string; sensorId: string }[] = [];
 
   for (let m = 0; m < machines.length; m++) {
-    const containersPerMachine = 4 + (m % 2); // 4 или 5 ёмкостей на автомат → 22 всего
+    const containersPerMachine = 4 + (m % 2); // 4 или 5 ёмкостей на аппарат → 22 всего
     for (let c = 0; c < containersPerMachine; c++) {
       const liquid = liquids[(m + c) % liquids.length];
       const container = await prisma.container.create({
         data: {
           machineId: machines[m].id,
           name: `Ёмкость №${c + 1}`,
+          position: c + 1,
           liquidId: liquid.id,
           threshold: 20,
           status: "UNKNOWN",
@@ -133,17 +186,30 @@ async function main() {
         },
       });
 
-      containerBySlot.push({
-        machineIndex: m,
-        containerId: container.id,
-        sensorId: sensor.externalId,
-      });
+      containerBySlot.push({ machineIndex: m, containerId: container.id, sensorId: sensor.externalId });
     }
+  }
+
+  console.log("→ Склад химии: приход и первичная заправка ёмкостей...");
+  for (const liquid of liquids) {
+    await receiveStock({
+      liquidId: liquid.id,
+      quantityMl: litersToMl(20),
+      pricePerLiterKopecks: liquid.pricePerLiterKopecks ?? undefined,
+      note: "Первичная закупка (demo)",
+    });
+  }
+  for (const slot of containerBySlot) {
+    await refillContainer({
+      containerId: slot.containerId,
+      quantityMl: litersToMl(2),
+      note: "Первичная заправка (demo)",
+    });
   }
 
   console.log("→ Heartbeat контроллеров (кроме №4, чтобы продемонстрировать offline)...");
   for (let i = 0; i < controllerSecrets.length; i++) {
-    if (i === 3) continue; // Автомат №4: контроллер не выходит на связь
+    if (i === 3) continue; // Аппарат №4: контроллер не выходит на связь
     await recordHeartbeat({
       controllerId: controllerSecrets[i].deviceId,
       secret: controllerSecrets[i].secret,
@@ -153,7 +219,7 @@ async function main() {
     });
   }
 
-  console.log("→ Показания датчиков (все NORMAL, кроме «Ваниль» на Автомате №3)...");
+  console.log("→ Показания датчиков (все NORMAL, кроме «Ваниль» на Аппарате №3)...");
   for (const slot of containerBySlot) {
     const container = await prisma.container.findUniqueOrThrow({
       where: { id: slot.containerId },
@@ -176,7 +242,7 @@ async function main() {
   const syncResult = await syncVendotek(30);
   console.log(`   Новых транзакций: ${syncResult.newTransactions}`);
 
-  console.log("→ Финальный пересчёт статусов автоматов...");
+  console.log("→ Финальный пересчёт статусов аппаратов...");
   for (const machine of machines) {
     await recomputeMachineStatus(machine.id);
   }
@@ -185,9 +251,10 @@ async function main() {
   const containerCount = await prisma.container.count();
 
   console.log("\n✅ Seed завершён:");
-  console.log(`   Автоматов: ${machines.length}`);
+  console.log(`   Аппаратов: ${machines.length}`);
   console.log(`   Ёмкостей: ${containerCount}`);
   console.log(`   Транзакций: ${txCount}`);
+  console.log(`   Ароматов на складе: ${liquids.length} (приход выполнен, ёмкости заправлены)`);
   console.log("\n   Демо-вход: owner@dryfog.local / dryfog2026");
 }
 

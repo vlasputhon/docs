@@ -13,13 +13,13 @@ export function LiquidStatusList({ containers }: { containers: LiquidStatusItem[
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Жидкости</CardTitle>
+        <CardTitle>Химия</CardTitle>
       </CardHeader>
       <CardContent>
         {containers.length === 0 ? (
           <EmptyState
             title="Ёмкости ещё не добавлены"
-            description="Добавьте ёмкости в разделе «Жидкости»."
+            description="Добавьте ёмкости на странице аппарата."
           />
         ) : (
           <ul className="flex flex-col gap-1">

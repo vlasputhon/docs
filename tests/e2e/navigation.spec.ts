@@ -15,11 +15,11 @@ test.describe("Основной пользовательский путь (MASTE
     await expect(page.getByRole("heading", { name: "Главная" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Выручка", exact: true })).toBeVisible();
 
-    await page.getByRole("link", { name: "Автоматы" }).first().click();
+    await page.getByRole("link", { name: "Аппараты" }).first().click();
     await expect(page).toHaveURL(/\/automats/);
-    await expect(page.getByRole("heading", { name: "Автоматы" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Аппараты Сухого тумана" })).toBeVisible();
 
-    await page.getByText("Автомат №1").first().click();
+    await page.getByText("Аппарат Сухого тумана №1").first().click();
     await expect(page).toHaveURL(/\/automats\//);
     await expect(page.getByText("Средний чек")).toBeVisible();
 
@@ -27,9 +27,9 @@ test.describe("Основной пользовательский путь (MASTE
     await expect(page).toHaveURL(/\/analytics/);
     await expect(page.getByRole("heading", { name: "Аналитика" })).toBeVisible();
 
-    await page.getByRole("link", { name: "Жидкости" }).first().click();
+    await page.getByRole("link", { name: "Химия" }).first().click();
     await expect(page).toHaveURL(/\/liquids/);
-    await expect(page.getByRole("heading", { name: "Жидкости" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Химия" })).toBeVisible();
 
     await page.getByRole("link", { name: "Настройки" }).first().click();
     await expect(page).toHaveURL(/\/settings/);

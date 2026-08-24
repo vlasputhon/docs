@@ -6,8 +6,8 @@ export default function NewMachinePage() {
   return (
     <div>
       <PageHeader
-        title="Новый автомат"
-        description="Автомат появится со статусом «Нет данных», пока не будет привязан терминал Vendotek."
+        title="Новый аппарат"
+        description="Аппарат появится со статусом «Нет данных», пока не будет привязан терминал Vendotek."
       />
       <Card className="max-w-lg">
         <CardContent className="pt-5">

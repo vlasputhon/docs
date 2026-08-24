@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { LayoutDashboard, Boxes, BarChart3, Droplets, Send, Settings } from "lucide-react";
+import { LayoutDashboard, Boxes, BarChart3, FlaskConical, Send, Settings } from "lucide-react";
 
 export interface NavItem {
   href: string;
@@ -9,9 +9,9 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Главная", icon: LayoutDashboard },
-  { href: "/automats", label: "Автоматы", icon: Boxes },
+  { href: "/automats", label: "Аппараты", icon: Boxes },
   { href: "/analytics", label: "Аналитика", icon: BarChart3 },
-  { href: "/liquids", label: "Жидкости", icon: Droplets },
+  { href: "/liquids", label: "Химия", icon: FlaskConical },
   { href: "/telegram", label: "Telegram", icon: Send },
   { href: "/settings", label: "Настройки", icon: Settings },
 ];

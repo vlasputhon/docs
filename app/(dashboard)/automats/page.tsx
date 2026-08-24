@@ -31,7 +31,7 @@ export default async function AutomatsPage({
   return (
     <div>
       <PageHeader
-        title="Автоматы"
+        title="Аппараты Сухого тумана"
         actions={
           <Button asChild size="sm">
             <Link href="/automats/new">
@@ -49,8 +49,8 @@ export default async function AutomatsPage({
 
       {filtered.length === 0 ? (
         <EmptyState
-          title="Автоматы не найдены"
-          description="Измените фильтр или добавьте новый автомат."
+          title="Аппараты не найдены"
+          description="Измените фильтр или добавьте новый аппарат."
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

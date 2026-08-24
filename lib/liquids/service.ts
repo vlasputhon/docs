@@ -4,17 +4,36 @@ import { recomputeMachineStatus } from "@/lib/machines/service";
 import type { ContainerStatus, SensorState } from "@prisma/client";
 
 export async function listLiquids() {
-  return prisma.liquid.findMany({ orderBy: { name: "asc" } });
+  return prisma.liquid.findMany({ orderBy: { name: "asc" }, include: { stock: true } });
 }
 
-export async function createLiquid(input: { name: string; description?: string }) {
-  return prisma.liquid.create({ data: { name: input.name, description: input.description } });
+export interface CreateLiquidInput {
+  name: string;
+  description?: string;
+  manufacturer?: string;
+  pricePerLiterKopecks?: number;
 }
 
-export async function updateLiquid(
-  id: string,
-  input: { name?: string; description?: string; active?: boolean },
-) {
+export async function createLiquid(input: CreateLiquidInput) {
+  return prisma.liquid.create({
+    data: {
+      name: input.name,
+      description: input.description,
+      manufacturer: input.manufacturer,
+      pricePerLiterKopecks: input.pricePerLiterKopecks,
+    },
+  });
+}
+
+export interface UpdateLiquidInput {
+  name?: string;
+  description?: string;
+  manufacturer?: string;
+  pricePerLiterKopecks?: number;
+  active?: boolean;
+}
+
+export async function updateLiquid(id: string, input: UpdateLiquidInput) {
   return prisma.liquid.update({ where: { id }, data: input });
 }
 
@@ -22,7 +41,7 @@ export async function listContainers(machineId?: string) {
   return prisma.container.findMany({
     where: machineId ? { machineId } : undefined,
     include: { liquid: true, sensor: true, machine: true },
-    orderBy: [{ machineId: "asc" }, { name: "asc" }],
+    orderBy: [{ machineId: "asc" }, { position: "asc" }, { name: "asc" }],
   });
 }
 
@@ -31,18 +50,27 @@ export interface CreateContainerInput {
   name: string;
   liquidId?: string;
   threshold?: number;
+  position?: number;
 }
 
 export async function createContainer(input: CreateContainerInput) {
+  const position = input.position ?? (await nextPosition(input.machineId));
+
   return prisma.container.create({
     data: {
       machineId: input.machineId,
       name: input.name,
       liquidId: input.liquidId,
       threshold: input.threshold ?? 20,
+      position,
       status: "UNKNOWN",
     },
   });
+}
+
+async function nextPosition(machineId: string): Promise<number> {
+  const count = await prisma.container.count({ where: { machineId } });
+  return count + 1;
 }
 
 export interface UpdateContainerInput {
@@ -50,6 +78,7 @@ export interface UpdateContainerInput {
   liquidId?: string | null;
   threshold?: number;
   active?: boolean;
+  position?: number;
 }
 
 export async function updateContainer(id: string, input: UpdateContainerInput) {

@@ -3,7 +3,8 @@ import { prisma } from "@/lib/db/prisma";
 import { getSession } from "@/lib/auth/session";
 import { getAllSettings } from "@/lib/settings/service";
 import { listMachines } from "@/lib/machines/service";
-import { listLiquids, listContainers } from "@/lib/liquids/service";
+import { listStock, listMovements, mlToLiters } from "@/lib/warehouse/service";
+import { formatRubles } from "@/lib/money";
 import { formatDateTimeRu } from "@/lib/time";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,32 +13,21 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SimpleActionButton } from "@/components/settings/simple-action-button";
-import { SystemSettingsForm } from "@/components/settings/system-settings-form";
-import { ControllerForm } from "@/components/settings/controller-form";
-import { RotateSecretButton } from "@/components/settings/rotate-secret-button";
 import { LiquidForm } from "@/components/settings/liquid-form";
-import { ContainerForm } from "@/components/settings/container-form";
+import { ReceiveStockForm } from "@/components/settings/receive-stock-form";
 import { ActiveToggle } from "@/components/settings/active-toggle";
-import {
-  testVendotekConnectionAction,
-  syncVendotekNowAction,
-  checkOfflineControllersAction,
-} from "./actions";
+import { ArrowDownToLine, Beaker } from "lucide-react";
+import { testVendotekConnectionAction, syncVendotekNowAction } from "./actions";
 
 export default async function SettingsPage() {
-  const [session, settings, machines, liquids, containers, controllers, terminals] =
-    await Promise.all([
-      getSession(),
-      getAllSettings(),
-      listMachines("all"),
-      listLiquids(),
-      listContainers(),
-      prisma.controller.findMany({ include: { machine: true }, orderBy: { name: "asc" } }),
-      prisma.vendotekTerminal.findMany({
-        include: { machine: true },
-        orderBy: { externalId: "asc" },
-      }),
-    ]);
+  const [session, settings, machines, stock, movements, terminals] = await Promise.all([
+    getSession(),
+    getAllSettings(),
+    listMachines("all"),
+    listStock(),
+    listMovements(undefined, 20),
+    prisma.vendotekTerminal.findMany({ include: { machine: true }, orderBy: { externalId: "asc" } }),
+  ]);
 
   return (
     <div>
@@ -47,10 +37,8 @@ export default async function SettingsPage() {
         <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="vendotek">Vendotek</TabsTrigger>
           <TabsTrigger value="telegram">Telegram</TabsTrigger>
-          <TabsTrigger value="machines">Автоматы</TabsTrigger>
-          <TabsTrigger value="containers">Ёмкости</TabsTrigger>
-          <TabsTrigger value="controllers">Контроллеры</TabsTrigger>
-          <TabsTrigger value="system">Система</TabsTrigger>
+          <TabsTrigger value="machines">Аппараты</TabsTrigger>
+          <TabsTrigger value="warehouse">Склад химии</TabsTrigger>
           <TabsTrigger value="profile">Профиль</TabsTrigger>
         </TabsList>
 
@@ -64,7 +52,7 @@ export default async function SettingsPage() {
                 {settings.demoMode ? "DEMO_MODE: MockVendotekAdapter" : "Реальный API Vendotek"}
               </Badge>
 
-              <ul className="divide-border border-border flex flex-col divide-y rounded-lg border">
+              <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
                 {terminals.map((t) => (
                   <li
                     key={t.id}
@@ -73,7 +61,7 @@ export default async function SettingsPage() {
                     <span>
                       {t.machine.name} — {t.externalId}
                     </span>
-                    <span className="text-muted-foreground text-xs">
+                    <span className="text-xs text-muted-foreground">
                       {t.lastSyncAt
                         ? `синхр.: ${formatDateTimeRu(t.lastSyncAt)}`
                         : "не синхронизирован"}
@@ -107,7 +95,7 @@ export default async function SettingsPage() {
               <CardTitle>Telegram</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              <p className="text-muted-foreground text-sm">
+              <p className="text-sm text-muted-foreground">
                 Настройки уведомлений, привязка аккаунта и время ежедневного отчёта — на отдельной
                 странице.
               </p>
@@ -121,10 +109,10 @@ export default async function SettingsPage() {
         <TabsContent value="machines">
           <Card>
             <CardHeader>
-              <CardTitle>Автоматы</CardTitle>
+              <CardTitle>Аппараты</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              <ul className="divide-border border-border flex flex-col divide-y rounded-lg border">
+              <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
                 {machines.map((m) => (
                   <li
                     key={m.id}
@@ -138,127 +126,111 @@ export default async function SettingsPage() {
                 ))}
               </ul>
               <Button asChild size="sm" className="self-start">
-                <Link href="/automats/new">Добавить автомат</Link>
+                <Link href="/automats/new">Добавить аппарат</Link>
               </Button>
             </CardContent>
           </Card>
         </TabsContent>
 
-        <TabsContent value="containers">
+        <TabsContent value="warehouse">
           <div className="flex flex-col gap-4">
             <Card>
               <CardHeader>
-                <CardTitle>Жидкости</CardTitle>
+                <CardTitle>Остатки на складе</CardTitle>
               </CardHeader>
-              <CardContent className="flex flex-col gap-3">
-                <ul className="divide-border border-border flex flex-col divide-y rounded-lg border">
-                  {liquids.map((l) => (
-                    <li
-                      key={l.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm"
-                    >
-                      <span>{l.name}</span>
-                      <ActiveToggle id={l.id} active={l.active} kind="liquid" />
-                    </li>
-                  ))}
-                </ul>
-                <LiquidForm />
+              <CardContent className="flex flex-col gap-4">
+                {stock.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Каталог химии пуст — добавьте первый аромат ниже.
+                  </p>
+                ) : (
+                  <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
+                    {stock.map(({ liquid, quantityMl, low }) => (
+                      <li
+                        key={liquid.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Beaker className="size-4 text-muted-foreground" aria-hidden="true" />
+                          <span>
+                            {liquid.name}
+                            {liquid.manufacturer && (
+                              <span className="text-muted-foreground"> · {liquid.manufacturer}</span>
+                            )}
+                            {liquid.pricePerLiterKopecks != null && (
+                              <span className="text-muted-foreground">
+                                {" "}
+                                · {formatRubles(liquid.pricePerLiterKopecks)}/л
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-2">
+                          <Badge variant={low ? "warning" : "success"}>
+                            {mlToLiters(quantityMl)} л{low ? " · мало" : ""}
+                          </Badge>
+                          <ActiveToggle id={liquid.id} active={liquid.active} kind="liquid" />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="border-t border-border pt-4">
+                  <p className="mb-2 text-sm font-medium">Добавить аромат в каталог</p>
+                  <LiquidForm />
+                </div>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader>
-                <CardTitle>Ёмкости</CardTitle>
+                <CardTitle>Приход (закупка химии)</CardTitle>
               </CardHeader>
-              <CardContent className="flex flex-col gap-3">
-                <ul className="divide-border border-border flex flex-col divide-y rounded-lg border">
-                  {containers.map((c) => (
-                    <li
-                      key={c.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm"
-                    >
-                      <span>
-                        {c.machine.name} · {c.name} ({c.liquid?.name ?? "без аромата"}) · порог{" "}
-                        {c.threshold}%
-                      </span>
-                      <ActiveToggle id={c.id} active={c.active} kind="container" />
-                    </li>
-                  ))}
-                </ul>
-                <ContainerForm
-                  machines={machines.map((m) => ({ id: m.id, name: m.name }))}
-                  liquids={liquids.map((l) => ({ id: l.id, name: l.name }))}
+              <CardContent>
+                <ReceiveStockForm
+                  liquids={stock.map(({ liquid }) => ({
+                    id: liquid.id,
+                    name: liquid.name,
+                    manufacturer: liquid.manufacturer,
+                  }))}
                 />
               </CardContent>
             </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>История движений</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {movements.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">Движений пока не было.</p>
+                ) : (
+                  <ul className="flex flex-col divide-y divide-border">
+                    {movements.map((m) => (
+                      <li key={m.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                        <span className="flex items-center gap-2">
+                          {m.type === "RECEIVED" ? (
+                            <ArrowDownToLine className="size-4 text-success" aria-hidden="true" />
+                          ) : (
+                            <Beaker className="size-4 text-primary" aria-hidden="true" />
+                          )}
+                          <span>
+                            {m.type === "RECEIVED" ? "Приход" : "Заправка"}:{" "}
+                            {m.liquidStock.liquid.name}
+                            {m.container ? ` → ${m.container.machine.name}, ${m.container.name}` : ""}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {mlToLiters(m.quantityMl)} л · {formatDateTimeRu(m.createdAt)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
           </div>
-        </TabsContent>
-
-        <TabsContent value="controllers">
-          <Card>
-            <CardHeader>
-              <CardTitle>Датчики и контроллеры</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              <ul className="divide-border border-border flex flex-col divide-y rounded-lg border">
-                {controllers.map((c) => (
-                  <li
-                    key={c.id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"
-                  >
-                    <div>
-                      <p>
-                        {c.name} ({c.deviceId}) {c.machine ? `— ${c.machine.name}` : ""}
-                      </p>
-                      <p className="text-muted-foreground text-xs">
-                        Последняя связь:{" "}
-                        {c.lastSeenAt ? formatDateTimeRu(c.lastSeenAt) : "нет данных"}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <StatusBadge
-                        status={
-                          c.status === "ONLINE"
-                            ? "OK"
-                            : c.status === "OFFLINE"
-                              ? "ERROR"
-                              : "UNKNOWN"
-                        }
-                      />
-                      <RotateSecretButton controllerId={c.id} />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-
-              <SimpleActionButton
-                label="Проверить offline-контроллеры"
-                action={checkOfflineControllersAction}
-              />
-
-              <div className="border-border border-t pt-4">
-                <p className="mb-2 text-sm font-medium">Добавить контроллер</p>
-                <ControllerForm machines={machines.map((m) => ({ id: m.id, name: m.name }))} />
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="system">
-          <Card>
-            <CardHeader>
-              <CardTitle>Система</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              <p className="text-muted-foreground text-sm">
-                DEMO_MODE={String(settings.demoMode)} (переменная окружения, изменяется в .env)
-              </p>
-              <SystemSettingsForm
-                sensorDebounceMs={settings.sensorDebounceMs}
-                controllerOfflineThresholdMs={settings.controllerOfflineThresholdMs}
-              />
-            </CardContent>
-          </Card>
         </TabsContent>
 
         <TabsContent value="profile">
