@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dryfog
+      POSTGRES_PASSWORD: dryfog
+      POSTGRES_DB: dryfog
+    ports:
+      - "5432:5432"
+    volumes:
+      - dryfog_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dryfog"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://dryfog:dryfog@postgres:5432/dryfog?schema=public
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["npm", "run", "worker"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://dryfog:dryfog@postgres:5432/dryfog?schema=public
+
+volumes:
+  dryfog_postgres_data:

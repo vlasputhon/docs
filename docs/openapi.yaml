@@ -1,0 +1,181 @@
+openapi: 3.0.3
+info:
+  title: Сухой туман API
+  version: "1.0.0"
+  description: >
+    Собственный backend API приложения «Сухой туман» (MASTER PROMPT §73-74).
+    Все эндпоинты, кроме /iot/* и /telegram/webhook и /telegram/daily-report,
+    требуют авторизованной сессии (httpOnly cookie df_session).
+servers:
+  - url: /api/v1
+paths:
+  /machines:
+    get:
+      summary: Список автоматов
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [all, ok, warning, error, unknown] }
+      responses:
+        "200": { description: OK }
+    post:
+      summary: Создать автомат
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, location]
+              properties:
+                name: { type: string }
+                location: { type: string }
+                serialNumber: { type: string }
+      responses:
+        "200": { description: Created }
+  /machines/{id}:
+    get:
+      summary: Детали автомата
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+        "404": { description: Не найден }
+  /transactions:
+    get:
+      summary: Список транзакций
+      parameters:
+        - in: query
+          name: machineId
+          schema: { type: string }
+        - in: query
+          name: period
+          schema: { type: string, enum: [today, yesterday, week, month, year] }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 50, maximum: 200 }
+      responses:
+        "200": { description: OK }
+  /analytics:
+    get:
+      summary: Сводная аналитика и временной ряд выручки
+      parameters:
+        - in: query
+          name: period
+          schema: { type: string, enum: [today, yesterday, week, month, year] }
+        - in: query
+          name: machineId
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+  /liquids:
+    get:
+      summary: Жидкости и ёмкости
+      parameters:
+        - in: query
+          name: machineId
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+  /settings:
+    get:
+      summary: Системные настройки
+      responses:
+        "200": { description: OK }
+  /vendotek/test-connection:
+    post:
+      summary: Проверить подключение к Vendotek (Mock или Real в зависимости от DEMO_MODE)
+      responses:
+        "200": { description: OK }
+  /vendotek/sync:
+    post:
+      summary: Запустить синхронизацию терминалов и транзакций Vendotek (идемпотентно)
+      responses:
+        "200": { description: OK }
+  /iot/heartbeat:
+    post:
+      summary: Heartbeat IoT-контроллера
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [controllerId, secret, timestamp]
+              properties:
+                controllerId: { type: string, example: CTRL-001 }
+                secret: { type: string }
+                timestamp: { type: string, format: date-time }
+                firmwareVersion: { type: string }
+                status: { type: string }
+      responses:
+        "200": { description: OK }
+        "401": { description: Неверный секрет }
+  /iot/sensors:
+    post:
+      summary: Батч показаний датчиков
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [controllerId, secret, timestamp, sensors]
+              properties:
+                controllerId: { type: string }
+                secret: { type: string }
+                timestamp: { type: string, format: date-time }
+                sensors:
+                  type: array
+                  items:
+                    type: object
+                    required: [sensorId, state]
+                    properties:
+                      sensorId: { type: string, example: SENSOR-001 }
+                      state: { type: string, enum: [NORMAL, LOW_LEVEL, UNKNOWN] }
+      responses:
+        "200": { description: OK }
+        "401": { description: Неверный секрет }
+  /iot/check-offline:
+    post:
+      summary: Служебный эндпоинт для внешнего cron — помечает протухшие контроллеры OFFLINE
+      security: []
+      parameters:
+        - in: header
+          name: x-iot-secret
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+        "401": { description: Неверный секрет }
+  /telegram/webhook:
+    post:
+      summary: Webhook входящих обновлений Telegram
+      security: []
+      responses:
+        "200": { description: OK (всегда, требование Telegram Bot API) }
+  /telegram/daily-report:
+    post:
+      summary: Служебный эндпоинт для внешнего cron — отправка ежедневного отчёта
+      security: []
+      parameters:
+        - in: header
+          name: x-cron-secret
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+        "401": { description: Неверный секрет }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: df_session
+security:
+  - sessionCookie: []

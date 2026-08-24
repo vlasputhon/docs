@@ -1,0 +1,398 @@
+// Схема базы данных "Сухой туман"
+// PostgreSQL + Prisma
+// Деньги хранятся в копейках (Int), см. lib/money.ts — не использовать float.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Пользователь. MVP — один владелец, но модель допускает расширение до ролей.
+// ---------------------------------------------------------------------------
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         UserRole @default(OWNER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("users")
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  OPERATOR
+}
+
+// ---------------------------------------------------------------------------
+// Автомат
+// ---------------------------------------------------------------------------
+model Machine {
+  id          String          @id @default(cuid())
+  name        String
+  location    String
+  serialNumber String?        @unique
+  status      MachineStatus   @default(UNKNOWN)
+  lifecycle   MachineLifecycle @default(ACTIVE)
+
+  vendotekTerminal VendotekTerminal?
+  controller       Controller?
+  containers       Container[]
+  transactions     Transaction[]
+  events           MachineEvent[]
+  notifications    Notification[]
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  archivedAt  DateTime?
+
+  @@index([status])
+  @@index([lifecycle])
+  @@map("machines")
+}
+
+enum MachineStatus {
+  OK
+  WARNING
+  ERROR
+  UNKNOWN
+}
+
+enum MachineLifecycle {
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
+// ---------------------------------------------------------------------------
+// Терминал Vendotek, привязанный к автомату
+// ---------------------------------------------------------------------------
+model VendotekTerminal {
+  id           String    @id @default(cuid())
+  externalId   String    @unique
+  serialNumber String?
+  machineId    String    @unique
+  machine      Machine   @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  status        TerminalStatus @default(UNKNOWN)
+  lastSyncAt    DateTime?
+  lastSyncError String?
+
+  transactions Transaction[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("vendotek_terminals")
+}
+
+enum TerminalStatus {
+  ONLINE
+  OFFLINE
+  ERROR
+  UNKNOWN
+}
+
+// ---------------------------------------------------------------------------
+// Транзакция (продажа), нормализованная из Vendotek
+// ---------------------------------------------------------------------------
+model Transaction {
+  id          String   @id @default(cuid())
+  externalId  String   @unique
+
+  machineId   String
+  machine     Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  vendotekTerminalId String?
+  vendotekTerminal   VendotekTerminal? @relation(fields: [vendotekTerminalId], references: [id], onDelete: SetNull)
+
+  // Сумма в копейках, НЕ float
+  amount        Int
+  currency      String            @default("RUB")
+  paymentMethod PaymentMethod
+  status        TransactionStatus
+
+  occurredAt DateTime
+  rawPayload Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([machineId])
+  @@index([occurredAt])
+  @@index([paymentMethod])
+  @@index([status])
+  @@map("transactions")
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  SBP
+  OTHER
+}
+
+enum TransactionStatus {
+  SUCCESS
+  FAILED
+  CANCELLED
+  REFUNDED
+  UNKNOWN
+}
+
+// ---------------------------------------------------------------------------
+// Жидкость (аромат)
+// ---------------------------------------------------------------------------
+model Liquid {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  active      Boolean  @default(true)
+
+  containers Container[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("liquids")
+}
+
+// ---------------------------------------------------------------------------
+// Ёмкость с жидкостью в автомате
+// ---------------------------------------------------------------------------
+model Container {
+  id        String   @id @default(cuid())
+  machineId String
+  machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  name    String
+  liquidId String?
+  liquid   Liquid?  @relation(fields: [liquidId], references: [id], onDelete: SetNull)
+
+  sensor Sensor?
+
+  // Контрольный порог в процентах (логический, датчик XKC-Y25 дискретный).
+  threshold Int             @default(20)
+  status    ContainerStatus @default(UNKNOWN)
+  active    Boolean         @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([machineId])
+  @@map("containers")
+}
+
+enum ContainerStatus {
+  NORMAL
+  LOW_LEVEL
+  UNKNOWN
+}
+
+// ---------------------------------------------------------------------------
+// IoT-контроллер (ESP32 или другое промышленное решение — ASSUMPTION)
+// ---------------------------------------------------------------------------
+model Controller {
+  id        String   @id @default(cuid())
+  machineId String?  @unique
+  machine   Machine? @relation(fields: [machineId], references: [id], onDelete: SetNull)
+
+  name            String
+  deviceId        String   @unique
+  authTokenHash   String
+  firmwareVersion String?
+  lastSeenAt      DateTime?
+  status          ControllerStatus @default(UNKNOWN)
+
+  sensors        Sensor[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([machineId])
+  @@index([lastSeenAt])
+  @@map("controllers")
+}
+
+enum ControllerStatus {
+  ONLINE
+  OFFLINE
+  UNKNOWN
+}
+
+// ---------------------------------------------------------------------------
+// Датчик уровня (XKC-Y25 — дискретный контактный/ёмкостный датчик)
+// ---------------------------------------------------------------------------
+model Sensor {
+  id           String   @id @default(cuid())
+  controllerId String
+  controller   Controller @relation(fields: [controllerId], references: [id], onDelete: Cascade)
+
+  containerId String?   @unique
+  container   Container? @relation(fields: [containerId], references: [id], onDelete: SetNull)
+
+  name       String
+  externalId String       @unique
+  type       SensorType   @default(XKC_Y25)
+  state      SensorState  @default(UNKNOWN)
+  lastSeenAt DateTime?
+
+  readings SensorReading[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([containerId])
+  @@index([lastSeenAt])
+  @@map("sensors")
+}
+
+enum SensorType {
+  XKC_Y25
+}
+
+enum SensorState {
+  NORMAL
+  LOW_LEVEL
+  UNKNOWN
+}
+
+// ---------------------------------------------------------------------------
+// История показаний датчика
+// ---------------------------------------------------------------------------
+model SensorReading {
+  id         String      @id @default(cuid())
+  sensorId   String
+  sensor     Sensor      @relation(fields: [sensorId], references: [id], onDelete: Cascade)
+  state      SensorState
+  receivedAt DateTime    @default(now())
+
+  @@index([sensorId, receivedAt])
+  @@map("sensor_readings")
+}
+
+// ---------------------------------------------------------------------------
+// Журнал событий автомата (изменение статуса, ошибки и т.д.)
+// ---------------------------------------------------------------------------
+model MachineEvent {
+  id        String   @id @default(cuid())
+  machineId String
+  machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  type    String
+  message String
+  payload Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([machineId, createdAt])
+  @@map("machine_events")
+}
+
+// ---------------------------------------------------------------------------
+// Уведомления (в т.ч. отправленные в Telegram)
+// ---------------------------------------------------------------------------
+model Notification {
+  id String @id @default(cuid())
+
+  type NotificationType
+
+  machineId   String?
+  machine     Machine? @relation(fields: [machineId], references: [id], onDelete: SetNull)
+  containerId String?
+  controllerId String?
+
+  title   String
+  message String
+
+  telegramSent      Boolean  @default(false)
+  telegramMessageId String?
+  telegramError     String?
+
+  createdAt DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@index([machineId])
+  @@map("notifications")
+}
+
+enum NotificationType {
+  LOW_LIQUID
+  LIQUID_RECOVERED
+  MACHINE_STATUS_CHANGED
+  MACHINE_ERROR
+  CONTROLLER_OFFLINE
+  CONTROLLER_RECOVERED
+}
+
+// ---------------------------------------------------------------------------
+// Привязанный Telegram-аккаунт владельца + настройки уведомлений
+// ---------------------------------------------------------------------------
+model TelegramAccount {
+  id       String  @id @default(cuid())
+  chatId   String  @unique
+  username String?
+  linkedAt DateTime @default(now())
+
+  notifyLowLiquid       Boolean @default(true)
+  notifyMachineError    Boolean @default(true)
+  notifyStatusChange    Boolean @default(true)
+  notifyControllerOffline Boolean @default(true)
+
+  dailyReportEnabled Boolean @default(true)
+  dailyReportTime    String  @default("08:30")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("telegram_accounts")
+}
+
+// ---------------------------------------------------------------------------
+// Журнал интеграций (Vendotek sync, Telegram, IoT, Auth ошибки)
+// ---------------------------------------------------------------------------
+model IntegrationLog {
+  id      String            @id @default(cuid())
+  source  IntegrationSource
+  level   LogLevel
+  message String
+  meta    Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([source, createdAt])
+  @@map("integration_logs")
+}
+
+enum IntegrationSource {
+  VENDOTEK
+  TELEGRAM
+  IOT
+  AUTH
+  SYSTEM
+}
+
+enum LogLevel {
+  INFO
+  WARN
+  ERROR
+}
+
+// ---------------------------------------------------------------------------
+// Системные настройки (key-value)
+// ---------------------------------------------------------------------------
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}
