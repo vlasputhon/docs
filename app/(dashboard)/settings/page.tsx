@@ -16,6 +16,8 @@ import { SimpleActionButton } from "@/components/settings/simple-action-button";
 import { LiquidForm } from "@/components/settings/liquid-form";
 import { ReceiveStockForm } from "@/components/settings/receive-stock-form";
 import { ActiveToggle } from "@/components/settings/active-toggle";
+import { LinkVendotekTerminalForm } from "@/components/settings/link-vendotek-terminal-form";
+import { VendotekCsvImportForm } from "@/components/settings/vendotek-csv-import-form";
 import { ArrowDownToLine, Beaker } from "lucide-react";
 import { testVendotekConnectionAction, syncVendotekNowAction } from "./actions";
 
@@ -85,6 +87,34 @@ export default async function SettingsPage() {
                   variant="default"
                 />
               </div>
+            </CardContent>
+          </Card>
+
+          <Card className="mt-4">
+            <CardHeader>
+              <CardTitle>Привязать терминал</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="mb-3 text-sm text-muted-foreground">
+                Укажите Terminal ID вашего реального терминала (из личного кабинета TMS, напр.
+                VP487017), чтобы транзакции из отчётов ниже попадали в нужный аппарат.
+              </p>
+              <LinkVendotekTerminalForm machines={machines.map((m) => ({ id: m.id, name: m.name }))} />
+            </CardContent>
+          </Card>
+
+          <Card className="mt-4">
+            <CardHeader>
+              <CardTitle>Импорт отчёта Vendotek (CSV)</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              <p className="text-sm text-muted-foreground">
+                Vendotek не предоставляет API для автоматического получения продаж — только
+                веб-кабинет TMS с ручной выгрузкой отчёта. Выгрузите отчёт TDO или TDU (Отчёты →
+                выбрать даты → Экспорт → CSV) и загрузите файл здесь. Повторная загрузка того же
+                или пересекающегося периода не создаёт дублей.
+              </p>
+              <VendotekCsvImportForm />
             </CardContent>
           </Card>
         </TabsContent>

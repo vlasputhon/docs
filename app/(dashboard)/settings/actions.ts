@@ -11,6 +11,7 @@ import {
   deleteContainer,
 } from "@/lib/liquids/service";
 import { receiveStock, refillContainer, litersToMl } from "@/lib/warehouse/service";
+import { importVendotekCsvReport, linkVendotekTerminal } from "@/lib/vendotek/service";
 import { setSetting } from "@/lib/settings/service";
 import { rublesToKopecks } from "@/lib/money";
 import {
@@ -21,6 +22,7 @@ import {
   updateContainerSchema,
   receiveStockSchema,
   refillContainerSchema,
+  linkVendotekTerminalSchema,
 } from "@/lib/validation/settings";
 
 export interface ActionState {
@@ -46,6 +48,55 @@ export async function syncVendotekNowAction(): Promise<ActionState> {
     };
   } catch {
     return { error: "Не удалось синхронизировать данные Vendotek. Попробуйте позже." };
+  }
+}
+
+export async function linkVendotekTerminalAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = linkVendotekTerminalSchema.safeParse({
+    machineId: formData.get("machineId"),
+    externalId: formData.get("externalId"),
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+
+  try {
+    await linkVendotekTerminal(parsed.data.machineId, parsed.data.externalId);
+    revalidatePath("/settings");
+    revalidatePath("/automats");
+    return { success: `Терминал ${parsed.data.externalId} привязан` };
+  } catch {
+    return { error: "Не удалось привязать терминал (возможно, такой Terminal ID уже используется)" };
+  }
+}
+
+export async function importVendotekCsvAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) {
+    return { error: "Выберите CSV-файл отчёта TDO/TDU" };
+  }
+
+  try {
+    const csvText = await file.text();
+    const result = await importVendotekCsvReport(csvText);
+    revalidatePath("/settings");
+    revalidatePath("/automats");
+    revalidatePath("/");
+
+    const unmatchedNote =
+      result.unmatchedTerminalIds.length > 0
+        ? ` Не привязаны к аппаратам (пропущены): ${result.unmatchedTerminalIds.join(", ")}.`
+        : "";
+
+    return {
+      success: `Импорт завершён. Новых: ${result.imported}, обновлено: ${result.updated}, строк пропущено: ${result.skippedRows}.${unmatchedNote}`,
+    };
+  } catch {
+    return { error: "Не удалось разобрать файл. Проверьте, что это экспорт отчёта TDO/TDU из TMS." };
   }
 }
 

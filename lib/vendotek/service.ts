@@ -1,8 +1,10 @@
 import { prisma } from "@/lib/db/prisma";
 import { getVendotekAdapter } from "./factory";
+import { parseVendotekTdoCsv } from "./csv-import";
 import type {
   NormalizedPaymentMethod,
   NormalizedTerminalStatus,
+  NormalizedTransaction,
   NormalizedTransactionStatus,
 } from "./types";
 import { recomputeMachineStatus } from "@/lib/machines/service";
@@ -36,6 +38,41 @@ export interface SyncResult {
   updatedTransactions: number;
   terminalsSynced: number;
   errors: number;
+}
+
+/**
+ * Upsert одной нормализованной транзакции по externalId (UNIQUE). Общая
+ * логика для живой синхронизации через VendotekAdapter и для ручного
+ * импорта CSV-отчёта — оба пути должны одинаково не создавать дублей.
+ */
+async function upsertTransaction(
+  tx: NormalizedTransaction,
+  terminal: { id: string; machineId: string },
+): Promise<"created" | "updated"> {
+  const existing = await prisma.transaction.findUnique({ where: { externalId: tx.externalId } });
+
+  await prisma.transaction.upsert({
+    where: { externalId: tx.externalId },
+    create: {
+      externalId: tx.externalId,
+      machineId: terminal.machineId,
+      vendotekTerminalId: terminal.id,
+      amount: tx.amount,
+      currency: tx.currency,
+      paymentMethod: PAYMENT_METHOD_MAP[tx.paymentMethod],
+      status: TRANSACTION_STATUS_MAP[tx.status],
+      occurredAt: tx.occurredAt,
+      rawPayload: tx.raw as never,
+    },
+    update: {
+      amount: tx.amount,
+      paymentMethod: PAYMENT_METHOD_MAP[tx.paymentMethod],
+      status: TRANSACTION_STATUS_MAP[tx.status],
+      rawPayload: tx.raw as never,
+    },
+  });
+
+  return existing ? "updated" : "created";
 }
 
 /**
@@ -84,35 +121,11 @@ export async function syncVendotek(sinceDays = 30): Promise<SyncResult> {
       });
       if (!terminal) continue;
 
-      const existing = await prisma.transaction.findUnique({
-        where: { externalId: tx.externalId },
-      });
-
-      await prisma.transaction.upsert({
-        where: { externalId: tx.externalId },
-        create: {
-          externalId: tx.externalId,
-          machineId: terminal.machineId,
-          vendotekTerminalId: terminal.id,
-          amount: tx.amount,
-          currency: tx.currency,
-          paymentMethod: PAYMENT_METHOD_MAP[tx.paymentMethod],
-          status: TRANSACTION_STATUS_MAP[tx.status],
-          occurredAt: tx.occurredAt,
-          rawPayload: tx.raw as never,
-        },
-        update: {
-          amount: tx.amount,
-          paymentMethod: PAYMENT_METHOD_MAP[tx.paymentMethod],
-          status: TRANSACTION_STATUS_MAP[tx.status],
-          rawPayload: tx.raw as never,
-        },
-      });
-
-      if (existing) {
-        result.updatedTransactions += 1;
-      } else {
+      const outcome = await upsertTransaction(tx, terminal);
+      if (outcome === "created") {
         result.newTransactions += 1;
+      } else {
+        result.updatedTransactions += 1;
       }
     }
 
@@ -144,4 +157,81 @@ export async function testVendotekConnection() {
     await logIntegration("VENDOTEK", "ERROR", message);
     return { ok: false, message };
   }
+}
+
+export interface CsvImportResult {
+  totalRows: number;
+  imported: number;
+  updated: number;
+  skippedRows: number;
+  unmatchedTerminalIds: string[];
+}
+
+/**
+ * Импортирует отчёт TDO/TDU, выгруженный вручную из личного кабинета TMS
+ * (Vendotek не предоставляет REST API для получения этих же данных
+ * программно — см. lib/vendotek/csv-import.ts). Идемпотентна: как и
+ * syncVendotek, upsert-ит транзакции по externalId, поэтому повторная
+ * загрузка того же или пересекающегося периода не создаёт дублей.
+ * Терминалы, ещё не привязанные ни к одному автомату (linkVendotekTerminal),
+ * пропускаются — их Terminal ID возвращается в unmatchedTerminalIds.
+ */
+export async function importVendotekCsvReport(csvText: string): Promise<CsvImportResult> {
+  const { transactions, skippedRows } = parseVendotekTdoCsv(csvText);
+
+  const result: CsvImportResult = {
+    totalRows: transactions.length + skippedRows,
+    imported: 0,
+    updated: 0,
+    skippedRows,
+    unmatchedTerminalIds: [],
+  };
+
+  const unmatched = new Set<string>();
+
+  for (const tx of transactions) {
+    const terminal = await prisma.vendotekTerminal.findUnique({
+      where: { externalId: tx.terminalExternalId },
+    });
+    if (!terminal) {
+      unmatched.add(tx.terminalExternalId);
+      continue;
+    }
+
+    const outcome = await upsertTransaction(tx, terminal);
+    if (outcome === "created") {
+      result.imported += 1;
+    } else {
+      result.updated += 1;
+    }
+  }
+
+  result.unmatchedTerminalIds = [...unmatched];
+
+  await logIntegration("VENDOTEK", "INFO", "Импорт CSV-отчёта Vendotek завершён", { ...result });
+
+  return result;
+}
+
+/**
+ * Привязывает реальный терминал Vendotek (Terminal ID из TMS, напр.
+ * "VP487017") к автомату. Если у автомата уже есть терминал (например,
+ * заведённый в demo-seed), его externalId переписывается на реальный —
+ * связь "один автомат = один терминал" (VendotekTerminal.machineId
+ * @unique) не позволяет создать второй.
+ */
+export async function linkVendotekTerminal(machineId: string, externalId: string) {
+  const existingForMachine = await prisma.vendotekTerminal.findUnique({ where: { machineId } });
+  if (existingForMachine) {
+    return prisma.vendotekTerminal.update({
+      where: { id: existingForMachine.id },
+      data: { externalId },
+    });
+  }
+
+  return prisma.vendotekTerminal.upsert({
+    where: { externalId },
+    create: { externalId, machineId, status: "UNKNOWN" },
+    update: { machineId },
+  });
 }

@@ -45,3 +45,8 @@ export const refillContainerSchema = z.object({
   quantityLiters: z.coerce.number().positive("Количество должно быть больше нуля").max(1000),
   note: z.string().trim().max(300).optional(),
 });
+
+export const linkVendotekTerminalSchema = z.object({
+  machineId: z.string().trim().min(1, "Выберите аппарат"),
+  externalId: z.string().trim().min(1, "Введите Terminal ID из TMS"),
+});
